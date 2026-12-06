@@ -1,0 +1,14 @@
+# Actions in .github/workflows are pinned to commit SHAs, so they never update on their own. Dependabot bumps
+# the SHA and the version comment together, every Monday like in all other Icenux repositories.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Prague
+    groups:
+      actions:
+        patterns: ["*"]
