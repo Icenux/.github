@@ -1,0 +1,56 @@
+# Every Monday, after Dependabot has run in all Icenux repositories (06:00 Europe/Prague), posts the open
+# Dependabot pull requests of the whole organization to Discord, grouped by repository. PRs opened in the last
+# 7 days are marked as new. Nothing open = no message.
+# Needs the secret DISCORD_DEPENDABOT_WEBHOOK (Discord channel webhook URL) in this repository.
+# Only public repositories are covered: the search runs with the default GITHUB_TOKEN.
+# Manual run: Actions → "Dependabot digest" → Run workflow.
+name: Dependabot digest
+
+on:
+  schedule:
+    - cron: "0 8 * * 1" # Monday 08:00 UTC = 09:00 (winter) / 10:00 (summer) in Prague
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post open Dependabot PRs to Discord
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK: ${{ secrets.DISCORD_DEPENDABOT_WEBHOOK }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [ -z "$WEBHOOK" ]; then
+            echo "::error::Secret DISCORD_DEPENDABOT_WEBHOOK is not set"
+            exit 1
+          fi
+          prs=$(gh search prs --owner "$ORG" --state open --author app/dependabot --limit 100 \
+            --json repository,title,url,createdAt)
+          count=$(jq length <<<"$prs")
+          echo "Open Dependabot PRs: $count"
+          [ "$count" -eq 0 ] && exit 0
+          since=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          payload=$(jq --arg org "$ORG" --arg since "$since" --argjson n "$count" '
+            sort_by(.repository.name | ascii_downcase)
+            | group_by(.repository.name)
+            | map("**\(.[0].repository.name)**\n"
+                + (map("• [\(.title | gsub("[\\[\\]]"; ""))](\(.url))"
+                       + (if .createdAt >= $since then " 🆕" else "" end))
+                   | join("\n")))
+            | join("\n\n") as $body
+            | {
+                username: "Dependabot",
+                allowed_mentions: {parse: []},
+                embeds: [{
+                  title: "\($n) Dependabot PR\(if $n == 1 then "" else "s" end) waiting for merge",
+                  url: "https://github.com/pulls?q=is%3Apr+is%3Aopen+org%3A\($org)+author%3Aapp%2Fdependabot",
+                  color: 243680,
+                  description: (if ($body | length) > 4000 then $body[0:3990] + "\n…" else $body end)
+                }]
+              }' <<<"$prs")
+          curl -fsS -H 'Content-Type: application/json' -d "$payload" "$WEBHOOK"
